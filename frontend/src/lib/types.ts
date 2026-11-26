@@ -173,6 +173,15 @@ export interface MissingMandatoryExplanation {
   suggestion: string;
 }
 
+export interface SchemaErrorItem {
+  id?: string;
+  field?: string;
+  section?: string;
+  message: string;
+  severity?: 'warning' | 'info' | 'error';
+  suggested_feedback?: string;
+}
+
 export interface StructuredResumeData {
   header: {
     full_name: string;
@@ -198,6 +207,7 @@ export interface StructuredResumeData {
   evidence_gaps: (EvidenceGapItem | string)[];
   requirement_mappings?: RequirementMapping[];
   proposed_content?: ProposedContentItem[];
+  schema_errors?: SchemaErrorItem[];
 }
 
 export interface ResumeMatchReport {

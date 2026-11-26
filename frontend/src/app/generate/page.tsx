@@ -63,6 +63,8 @@ export default function GenerateResumePage() {
   const [isSuccess, setIsSuccess] = useState(false);
   const [error, setError] = useState('');
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
+  const [aiGuidance, setAiGuidance] = useState('');
+  const [previousErrorContext, setPreviousErrorContext] = useState('');
 
   // References for Request Tracking & Robust Cancellation
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -211,6 +213,13 @@ Requirements:
         additional_experience_details: additionalDetails,
       };
 
+      if (aiGuidance.trim()) {
+        payload.user_guidance = aiGuidance.trim();
+      }
+      if (previousErrorContext.trim()) {
+        payload.previous_error_context = previousErrorContext.trim();
+      }
+
       if (jdId) {
         payload.job_description_id = jdId;
       } else {
@@ -242,6 +251,9 @@ Requirements:
 
       // Mark success & animate completion
       setIsSuccess(true);
+      setError('');
+      setPreviousErrorContext('');
+      setAiGuidance('');
 
       // Brief transition delay so the user sees the completed state before review page loads
       setTimeout(() => {
@@ -272,9 +284,10 @@ Requirements:
         return;
       }
 
-      // Real error occurred
+      // Real error occurred - preserve error context for user guidance retry
       const message = err instanceof Error ? err.message : 'Failed to analyze and generate resume. Please try again.';
       setError(message);
+      setPreviousErrorContext(message);
       activeRequestIdRef.current = null;
       setActiveRequestId(null);
       setSubmitting(false);
@@ -348,22 +361,67 @@ Requirements:
       )}
 
       {error && (
-        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start justify-between gap-3 animate-in fade-in duration-200">
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-rose-200">Analysis Request Failed</p>
-              <p className="mt-0.5 text-rose-300/90 leading-relaxed">{error}</p>
+        <div className="p-5 rounded-2xl bg-rose-950/30 border border-rose-500/30 text-rose-300 text-xs space-y-3 animate-in fade-in duration-200">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-rose-200">AI Service Message / Interruption</p>
+                <p className="mt-1 text-rose-300/90 leading-relaxed font-mono text-[11px] bg-slate-950/80 p-2.5 rounded-lg border border-rose-900/50 max-h-32 overflow-y-auto">
+                  {error}
+                </p>
+              </div>
             </div>
+            <button 
+              type="button" 
+              onClick={() => {
+                setError('');
+                setPreviousErrorContext('');
+                setAiGuidance('');
+              }}
+              className="text-rose-400 hover:text-rose-200 p-1"
+              title="Dismiss error"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button 
-            type="button" 
-            onClick={() => setError('')}
-            className="text-rose-400 hover:text-rose-200 p-1"
-            title="Dismiss error"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+
+          <div className="space-y-1.5 pt-2 border-t border-rose-900/40">
+            <label className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+              Provide Feedback / Correction Guidance to AI to Continue Session:
+            </label>
+            <input
+              type="text"
+              value={aiGuidance}
+              onChange={(e) => setAiGuidance(e.target.value)}
+              placeholder="e.g. 'Format achievements as plain text bullets', 'Ignore foreign tokens', or specific focus notes"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:outline-none focus:border-indigo-500 transition-colors"
+            />
+          </div>
+
+          <div className="flex items-center gap-2 justify-end pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setPreviousErrorContext('');
+                setAiGuidance('');
+              }}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200 transition-colors"
+            >
+              Cancel / Dismiss
+            </button>
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={submitting}
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-bold shadow-md shadow-indigo-600/20 flex items-center gap-1.5 transition-all disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Continue with Guidance</span>
+            </button>
+          </div>
         </div>
       )}
 

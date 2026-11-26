@@ -157,6 +157,21 @@ export default function ResumeReviewPage() {
     }
   };
 
+  // Add custom or error correction guidance directly to the Feedback box
+  const handleAddFeedback = (text: string) => {
+    setUserComment(prev => {
+      const trimmed = prev.trim();
+      const bulletLine = `• ${text}`;
+      if (!trimmed) {
+        return bulletLine;
+      }
+      if (trimmed.includes(text)) {
+        return trimmed;
+      }
+      return `${trimmed}\n\n${bulletLine}`;
+    });
+  };
+
   // Cancel In-Flight Revision
   const handleCancelRevision = () => {
     if (revisionAbortControllerRef.current) {
@@ -176,12 +191,16 @@ export default function ResumeReviewPage() {
     const controller = new AbortController();
     revisionAbortControllerRef.current = controller;
     setIsRevising(true);
+    const prevErrorSnapshot = revisionError;
     setRevisionError('');
 
     try {
       const updatedGen = await api.post<ResumeGeneration>(
         `/api/resume-generations/${generationId}/revise/`, 
-        { user_comment: userComment.trim() },
+        { 
+          user_comment: userComment.trim(),
+          previous_error_context: prevErrorSnapshot || undefined
+        },
         { signal: controller.signal }
       );
       setGeneration(updatedGen);
@@ -532,6 +551,7 @@ export default function ResumeReviewPage() {
             onToggleProposedBullet={handleToggleProposedBullet}
             activeResumeMode={resumeMode}
             onChangeResumeMode={setResumeMode}
+            onAddFeedback={handleAddFeedback}
           />
         </div>
 

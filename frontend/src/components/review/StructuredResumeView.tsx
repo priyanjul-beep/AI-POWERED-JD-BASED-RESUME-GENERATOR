@@ -21,7 +21,9 @@ import {
   RotateCcw,
   CheckCircle2,
   Target,
-  FileText
+  FileText,
+  AlertTriangle,
+  MessageSquarePlus
 } from 'lucide-react';
 
 interface ExtendedResumeData extends StructuredResumeData {
@@ -41,6 +43,8 @@ interface StructuredResumeViewProps {
   onToggleProposedBullet?: (item: ProposedContentItem) => void;
   activeResumeMode?: 'tailored' | 'general';
   onChangeResumeMode?: (mode: 'tailored' | 'general') => void;
+  onAddFeedback?: (text: string) => void;
+  onDismissError?: (errorId?: string) => void;
 }
 
 export default function StructuredResumeView({ 
@@ -50,13 +54,19 @@ export default function StructuredResumeView({
   selectedProposedBullets = [],
   onToggleProposedBullet,
   activeResumeMode = 'tailored',
-  onChangeResumeMode
+  onChangeResumeMode,
+  onAddFeedback,
+  onDismissError
 }: StructuredResumeViewProps) {
-  const [activeTab, setActiveTab] = useState<'preview' | 'audit' | 'proposed'>('preview');
+  const [activeTab, setActiveTab] = useState<'preview' | 'audit' | 'proposed' | 'errors'>('preview');
+  const [dismissedErrorIds, setDismissedErrorIds] = useState<string[]>([]);
+  const [addedFeedbackErrors, setAddedFeedbackErrors] = useState<string[]>([]);
 
   const currentResume = (activeResumeMode === 'tailored' && tailoredResume) ? tailoredResume : resume;
   const extResume = currentResume as ExtendedResumeData;
   const proposedItems: ProposedContentItem[] = resume.proposed_content || [];
+  const rawErrors = resume.schema_errors || [];
+  const activeErrors = rawErrors.filter(err => !err.id || !dismissedErrorIds.includes(err.id));
   const workExperiences = currentResume.work_experience || extResume.experiences || extResume.experience || [];
   const projectsList = currentResume.projects || extResume.key_projects || [];
   const achievementsAndCoding: string[] = 
@@ -177,6 +187,19 @@ export default function StructuredResumeView({
                   {selectedProposedBullets.length} added
                 </span>
               )}
+            </button>
+          )}
+          {activeErrors.length > 0 && (
+            <button
+              onClick={() => setActiveTab('errors')}
+              className={`px-3 py-1.5 rounded-md transition-all flex items-center gap-1.5 ${
+                activeTab === 'errors'
+                  ? 'bg-rose-600 text-white shadow-sm font-semibold'
+                  : 'text-rose-400 hover:text-rose-200 bg-rose-500/10 border border-rose-500/30'
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+              <span>Errors ({activeErrors.length})</span>
             </button>
           )}
         </div>
@@ -573,7 +596,7 @@ export default function StructuredResumeView({
             ))}
           </div>
         </div>
-      ) : (
+      ) : activeTab === 'proposed' ? (
         /* Proposed Content & Suggestions View */
         <div className="p-6 space-y-5">
           <div className="p-4 rounded-xl bg-slate-950/90 border border-amber-500/30 space-y-2">
@@ -695,6 +718,97 @@ export default function StructuredResumeView({
                 </div>
               );
             })}
+          </div>
+        </div>
+      ) : (
+        /* Schema & Data Format Errors View */
+        <div className="p-6 space-y-6">
+          <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-rose-400 flex-shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h4 className="text-sm font-bold text-white">AI Schema &amp; Data Format Verification</h4>
+              <p className="text-xs text-slate-300">
+                The AI response produced formatting or type anomalies that the pipeline automatically sanitized to prevent a crash.
+                You can review them, send custom corrective instructions to the feedback box to refine the resume with human-in-the-loop, or discard the notice.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            {activeErrors.length > 0 ? (
+              activeErrors.map((err, idx) => {
+                const errorKey = err.id || `err_${idx}`;
+                const isAdded = addedFeedbackErrors.includes(errorKey);
+                return (
+                  <div key={errorKey} className="p-5 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-rose-400 uppercase tracking-wider">
+                          {err.section || 'General'} &bull; {err.field || 'field'}
+                        </span>
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-semibold">
+                          {err.severity || 'Format Notice'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const feedback = err.suggested_feedback || `Please format the ${err.field || err.section} section as standard text bullet points.`;
+                            onAddFeedback?.(feedback);
+                            setAddedFeedbackErrors(prev => [...prev, errorKey]);
+                          }}
+                          disabled={isAdded}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
+                            isAdded
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                              : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm'
+                          }`}
+                        >
+                          {isAdded ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Added to Feedback</span>
+                            </>
+                          ) : (
+                            <>
+                              <MessageSquarePlus className="w-3.5 h-3.5" />
+                              <span>Fix with Feedback</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (err.id) {
+                              setDismissedErrorIds(prev => [...prev, err.id!]);
+                              onDismissError?.(err.id);
+                            } else {
+                              setDismissedErrorIds(prev => [...prev, errorKey]);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200 bg-slate-800 hover:bg-slate-700 transition-colors"
+                        >
+                          Discard Error
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-xs text-slate-300 font-medium">
+                      {err.message}
+                    </p>
+                    {err.suggested_feedback && (
+                      <div className="text-[11px] text-slate-400 bg-slate-900 p-2.5 rounded-lg border border-slate-800/80">
+                        <strong className="text-slate-300">Suggested Correction:</strong> {err.suggested_feedback}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            ) : (
+              <div className="p-8 text-center rounded-xl bg-slate-950 border border-slate-800 text-slate-400 text-xs">
+                All data format notices have been addressed or dismissed.
+              </div>
+            )}
           </div>
         </div>
       )}
