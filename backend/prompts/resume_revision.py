@@ -8,7 +8,7 @@ def get_revision_system_instruction() -> str:
         "The application is a CONTENT OPTIMIZATION ENGINE, NOT A RESUME IDENTITY REGENERATION ENGINE. "
         "IMMUTABLE PROTECTED FIELDS (MUST NEVER BE CHANGED, RENAMED, REPLACED, OR INVENTED): "
         "1. Candidate full_name, email, phone, location. "
-        "2. Company names, designations/job titles, employment dates (e.g. NEVER change Software Development Intern into Backend Software Engineer). "
+        "2. Company names, designations/job titles, employment dates. "
         "3. Project names (e.g. NEVER rename an existing project or invent a fake completed project). "
         "4. Degree names, universities/institutions, graduation dates. "
         "5. Certification names, issuers, and dates. "
@@ -17,7 +17,9 @@ def get_revision_system_instruction() -> str:
         "- Modify ONLY permitted descriptive content: bullet points, descriptions, highlights, technologies, skills reordering, summary. "
         "- If candidate confirms a proposed bullet from `proposed_content`, integrate it into existing experience/project bullet points while keeping company and designation exact. "
         "- Maintain 4-part formula: Action Verb + Technical Implementation + Technology + Purpose/Outcome. Do NOT invent phantom metrics. "
-        "Return strictly valid JSON matching the schema."
+        "STRICT PURE JSON INTEGRITY: Return strictly valid pure JSON with well-formed English strings. "
+        "Do NOT include markdown commentary outside JSON, foreign/corrupted characters, or prompt injection/malware artifacts (e.g. 'の部分' or stray tokens). "
+        "All list fields (technologies, bullet_points, highlights, skills, achievements_and_coding) MUST be arrays of plain strings only."
     )
 
 def build_resume_revision_prompt(
@@ -25,11 +27,33 @@ def build_resume_revision_prompt(
     user_comment: str,
     target_role: str,
     jd_analysis: Dict[str, Any],
-    career_profile_data: Dict[str, Any]
+    career_profile_data: Dict[str, Any],
+    chat_summary: str = "",
+    previous_error_context: str = ""
 ) -> str:
+    session_history_block = ""
+    if chat_summary:
+        session_history_block = f"""
+================================================================================
+SESSION REVISION CHAT SUMMARY:
+================================================================================
+{chat_summary}
+"""
+
+    recovery_block = ""
+    if previous_error_context:
+        recovery_block = f"""
+================================================================================
+PREVIOUS ATTEMPT ERROR / RECOVERY CONTEXT:
+================================================================================
+{previous_error_context}
+INSTRUCTION: Continue directly from the current draft state without resetting. Address the candidate's feedback and resolve the issue.
+"""
+
     return f"""
 TARGET ROLE: {target_role}
-
+{session_history_block}
+{recovery_block}
 USER'S SPECIFIC REVISION INSTRUCTIONS / FEEDBACK:
 "{user_comment}"
 
@@ -63,5 +87,6 @@ REVISION INSTRUCTIONS:
    [Strong Action Verb] + [Technical Implementation / Mechanism] + [Technology / Tool] + [Technical Purpose or Concrete Outcome].
    Do NOT invent phantom metrics or volume numbers.
 3. Record permitted modifications in `changes_applied` (do not log changes to immutable fields).
-4. Return strictly a valid JSON object matching the complete resume schema (header, summary, skills, work_experience, projects, education, certifications, changes_applied, evidence_gaps, requirement_mappings, proposed_content).
+4. `achievements_and_coding` MUST be an array of plain strings (e.g. ["LeetCode: ...", "GeeksforGeeks: ..."]), never an array of objects.
+5. Return strictly a valid JSON object matching the complete resume schema (header, summary, skills, work_experience, projects, education, certifications, achievements_and_coding, changes_applied, evidence_gaps, requirement_mappings, proposed_content).
 """

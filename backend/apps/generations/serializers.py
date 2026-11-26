@@ -74,6 +74,8 @@ class AnalyzeAndGenerateRequestSerializer(serializers.Serializer):
     reference_resume_id = serializers.IntegerField(required=False, allow_null=True)
     experience_level = serializers.ChoiceField(choices=ExperienceLevel.choices, default=ExperienceLevel.FRESHER)
     additional_experience_details = serializers.CharField(required=False, allow_blank=True)
+    user_guidance = serializers.CharField(required=False, allow_blank=True)
+    previous_error_context = serializers.CharField(required=False, allow_blank=True)
 
     def to_internal_value(self, data):
         # Allow flexible field naming from request body
@@ -112,6 +114,7 @@ class AnalyzeAndGenerateRequestSerializer(serializers.Serializer):
 
 class ReviseRequestSerializer(serializers.Serializer):
     user_comment = serializers.CharField(required=True, min_length=2)
+    previous_error_context = serializers.CharField(required=False, allow_blank=True)
 
 
 class ApproveRequestSerializer(serializers.Serializer):

@@ -144,6 +144,8 @@ class AnalyzeAndGenerateView(APIView):
 
         experience_level = data.get('experience_level', 'FRESHER')
         additional_details = data.get('additional_experience_details', '')
+        user_guidance = data.get('user_guidance', '').strip()
+        previous_error_context = data.get('previous_error_context', '').strip()
 
         # 3. Retrieve Complete Career Profile
         profile_data = _serialize_profile_for_llm(user)
@@ -166,13 +168,13 @@ class AnalyzeAndGenerateView(APIView):
             except LLMRateLimitError as rle:
                 logger.error(f"Gemini quota/rate limit during JD analysis: {rle}")
                 return Response(
-                    {'error': str(rle)},
+                    {'error': str(rle), 'llm_error': str(rle), 'can_retry': True, 'failed_stage': 'jd_analysis'},
                     status=status.HTTP_429_TOO_MANY_REQUESTS
                 )
             except LLMAuthenticationError as ae:
                 logger.error(f"Gemini auth error during JD analysis: {ae}")
                 return Response(
-                    {'error': str(ae)},
+                    {'error': str(ae), 'llm_error': str(ae), 'can_retry': False, 'failed_stage': 'jd_analysis'},
                     status=status.HTTP_401_UNAUTHORIZED
                 )
             except Exception as e:
@@ -198,7 +200,9 @@ class AnalyzeAndGenerateView(APIView):
             career_profile_data=profile_data,
             reference_resume_text=ref_text,
             complete_jd_text=jd_obj.raw_text,
-            requirement_mappings=requirement_mappings
+            requirement_mappings=requirement_mappings,
+            user_guidance=user_guidance,
+            previous_error_context=previous_error_context
         )
 
         try:
@@ -210,19 +214,24 @@ class AnalyzeAndGenerateView(APIView):
         except LLMRateLimitError as rle:
             logger.error(f"Gemini quota/rate limit during resume generation: {rle}")
             return Response(
-                {'error': str(rle)},
+                {'error': str(rle), 'llm_error': str(rle), 'can_retry': True, 'failed_stage': 'resume_generation'},
                 status=status.HTTP_429_TOO_MANY_REQUESTS
             )
         except LLMAuthenticationError as ae:
             logger.error(f"Gemini auth error: {ae}")
             return Response(
-                {'error': str(ae)},
+                {'error': str(ae), 'llm_error': str(ae), 'can_retry': False, 'failed_stage': 'resume_generation'},
                 status=status.HTTP_401_UNAUTHORIZED
             )
         except Exception as e:
             logger.error(f"Resume generation LLM failure: {str(e)}")
             return Response(
-                {'error': f"Failed to generate resume with AI service: {str(e)}"},
+                {
+                    'error': f"Failed to generate resume with AI service: {str(e)}",
+                    'llm_error': str(e),
+                    'can_retry': True,
+                    'failed_stage': 'resume_generation'
+                },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -348,6 +357,7 @@ class ResumeReviseView(APIView):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         user_comment = serializer.validated_data['user_comment']
+        previous_error_context = serializer.validated_data.get('previous_error_context', '').strip()
 
         # Get current version
         current_version = generation.versions.filter(version_number=generation.current_version_number).first()
@@ -366,12 +376,19 @@ class ResumeReviseView(APIView):
         jd_analysis = generation.job_description.parsed_analysis or {}
         llm = get_llm_provider()
 
+        # Summarize past revisions for chat session continuation
+        past_revisions = current_version.revisions.all().order_by('created_at')
+        chat_lines = [f"- {r.user_action}: {r.user_comment}" for r in past_revisions if r.user_comment]
+        chat_summary = "\n".join(chat_lines[-5:]) if chat_lines else ""
+
         rev_prompt = build_resume_revision_prompt(
             previous_resume_data=current_version.structured_resume_data,
             user_comment=user_comment,
             target_role=generation.target_role,
             jd_analysis=jd_analysis,
-            career_profile_data=profile_data
+            career_profile_data=profile_data,
+            chat_summary=chat_summary,
+            previous_error_context=previous_error_context
         )
 
         try:
@@ -383,18 +400,21 @@ class ResumeReviseView(APIView):
         except LLMRateLimitError as rle:
             logger.error(f"Gemini quota/rate limit during revision: {rle}")
             return Response(
-                {'error': str(rle)},
+                {'error': str(rle), 'llm_error': str(rle), 'can_retry': True},
                 status=status.HTTP_429_TOO_MANY_REQUESTS
             )
         except LLMAuthenticationError as ae:
             logger.error(f"Gemini auth error during revision: {ae}")
             return Response(
-                {'error': str(ae)},
+                {'error': str(ae), 'llm_error': str(ae), 'can_retry': False},
                 status=status.HTTP_401_UNAUTHORIZED
             )
         except Exception as e:
             logger.error(f"Error during revision LLM call: {str(e)}")
-            return Response({'error': f"Revision failed: {str(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response(
+                {'error': f"Revision failed: {str(e)}", 'llm_error': str(e), 'can_retry': True},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
         # STRICT STRUCTURAL INVARIANT ENFORCEMENT ON REVISION
         ref_text = generation.reference_resume.raw_text if generation.reference_resume else ""

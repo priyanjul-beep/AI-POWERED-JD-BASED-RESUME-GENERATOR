@@ -71,6 +71,37 @@ class GeminiProvider(BaseLLMProvider):
             text = re.sub(r"```$", "", text, flags=re.MULTILINE)
         return text.strip()
 
+    def _repair_json(self, text: str) -> str:
+        """
+        Resiliently repairs common LLM JSON generation defects:
+        1. Fixes cases where corrupted text (e.g. 'の部分",') replaced closing bracket '],' before next key.
+        2. Strips foreign/corrupted non-English stray characters (e.g. 'の部分' from prompt artifacts).
+        3. Strips unescaped control characters.
+        4. Removes trailing commas before closing braces/brackets.
+        5. Extracts outermost matching { ... } if extraneous preamble or trailer text exists.
+        """
+        text = self._clean_json_text(text)
+        # Fix cases where corrupted text replaced '],' before next key:
+        text = re.sub(
+            r'(\[[^\[\]]*?"[^"\n]+?")\s*\n\s*[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+["\']\s*,\s*(\n\s*"[a-zA-Z0-9_]+":)',
+            r'\1\n  ],\2',
+            text
+        )
+        # Strip Asian / Japanese / Chinese prompt artifacts (e.g. 'の部分') outside valid context
+        text = re.sub(r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+', '', text)
+        # Strip unescaped ASCII control characters except \r, \n, \t
+        text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', text)
+        # Remove lines containing only stray quotes/commas
+        text = re.sub(r'^\s*["\']\s*,?\s*$', '', text, flags=re.MULTILINE)
+        # Remove trailing commas
+        text = re.sub(r',\s*([}\]])', r'\1', text)
+        # Match outermost JSON object if present
+        match = re.search(r'(\{[\s\S]*\})', text)
+        if match:
+            text = match.group(1).strip()
+            text = re.sub(r',\s*([}\]])', r'\1', text)
+        return text
+
     def generate_structured(
         self,
         prompt: str,
@@ -79,8 +110,9 @@ class GeminiProvider(BaseLLMProvider):
         temperature: float = 0.2
     ) -> Dict[str, Any]:
         """
-        Calls Gemini with structured JSON output enforced, retries on transient errors,
-        and parses into a dictionary (validated by Pydantic schema if provided).
+        Calls Gemini with structured JSON output enforced.
+        Directly propagates errors without long blocking retry loops to prevent server timeouts.
+        Resiliently handles schema type coercions and captures notices in schema_errors.
         """
         if not self.api_key:
             raise LLMAuthenticationError("Gemini API key is not configured. Please set GEMINI_API_KEY in your backend environment variables.")
@@ -93,64 +125,79 @@ class GeminiProvider(BaseLLMProvider):
             "response_mime_type": "application/json",
         }
 
-        # If schema is provided, pass schema declaration if supported or enforce via prompt
         model = genai.GenerativeModel(
             model_name=self.model_name,
             system_instruction=system_instruction or None,
             generation_config=generation_config
         )
 
-        last_error = None
-        for attempt in range(1, self.max_retries + 1):
-            try:
-                logger.info(f"Invoking Gemini model '{self.model_name}' (attempt {attempt}/{self.max_retries})")
-                response = model.generate_content(prompt)
-                
-                if not response or not response.text:
-                    raise LLMProviderError("Empty response received from Gemini.")
+        try:
+            logger.info(f"Invoking Gemini model '{self.model_name}'")
+            response = model.generate_content(prompt)
+            
+            if not response or not response.text:
+                raise LLMProviderError("Empty response received from Gemini.")
 
-                cleaned_text = self._clean_json_text(response.text)
+            raw_text = response.text
+            cleaned_text = self._clean_json_text(raw_text)
+
+            try:
+                data = json.loads(cleaned_text)
+            except json.JSONDecodeError:
+                # Attempt resilient repair of malformed JSON (e.g. stripping stray corrupted characters)
+                repaired = self._repair_json(raw_text)
                 try:
-                    data = json.loads(cleaned_text)
+                    data = json.loads(repaired)
+                    logger.info("Successfully recovered valid JSON via resilient _repair_json cleaner.")
                 except json.JSONDecodeError as jde:
-                    logger.error(f"Failed to parse Gemini JSON output: {cleaned_text}")
+                    logger.error(f"Failed to parse Gemini JSON output: {cleaned_text[:500]}")
                     raise LLMProviderError(f"Malformed JSON returned by Gemini: {str(jde)}")
 
-                # Validate with Pydantic if provided
-                if schema:
-                    try:
-                        validated_obj = schema.model_validate(data)
-                        return validated_obj.model_dump()
-                    except ValidationError as ve:
-                        logger.error(f"Schema validation failed on Gemini output: {ve.errors()}")
-                        # Still return data if it has standard fields
-                        return data
+            if not isinstance(data, dict):
+                raise LLMProviderError(f"Expected JSON object from Gemini, got {type(data).__name__}.")
 
-                return data
+            # Validate with Pydantic if provided
+            if schema:
+                try:
+                    validated_obj = schema.model_validate(data)
+                    return validated_obj.model_dump()
+                except ValidationError as ve:
+                    logger.warning(f"Schema validation notices on Gemini output: {ve.errors()}")
+                    recorded_errors = []
+                    for idx, err in enumerate(ve.errors()):
+                        field_loc = ".".join(str(l) for l in err.get('loc', [])) or "root"
+                        msg = err.get('msg', 'Type mismatch')
+                        recorded_errors.append({
+                            "id": f"err_{idx + 1}",
+                            "field": field_loc,
+                            "section": str(err.get('loc', ['General'])[0]).replace('_', ' ').title(),
+                            "message": f"Field format adapted: {msg}",
+                            "severity": "warning",
+                            "suggested_feedback": f"Please verify formatting for {field_loc}."
+                        })
+                    existing_errors = data.get('schema_errors') or []
+                    if isinstance(existing_errors, list):
+                        data['schema_errors'] = existing_errors + recorded_errors
+                    else:
+                        data['schema_errors'] = recorded_errors
+                    return data
 
-            except Exception as e:
-                err_str = str(e).lower()
-                last_error = e
-                if ('not found' in err_str or '404' in err_str) and self.model_name != 'gemini-2.5-flash':
-                    logger.warning(f"Gemini model '{self.model_name}' not found or not supported. Falling back to 'gemini-2.5-flash'.")
-                    self.model_name = 'gemini-2.5-flash'
-                    model = genai.GenerativeModel(
-                        model_name=self.model_name,
-                        system_instruction=system_instruction or None,
-                        generation_config=generation_config
-                    )
-                    continue
-                elif 'quota' in err_str or 'rate' in err_str or '429' in err_str or 'exhausted' in err_str:
-                    logger.error(f"Gemini API rate limit or free tier quota limit reached: {str(e)}")
-                    raise LLMRateLimitError(f"Gemini API rate limit or free tier quota limit reached: {str(e)}")
-                elif 'auth' in err_str or 'api_key' in err_str or 'permission' in err_str:
-                    raise LLMAuthenticationError(f"Gemini API authentication failed: {str(e)}")
-                else:
-                    sleep_time = attempt * 2
-                    logger.warning(f"Gemini transient error on attempt {attempt}: {str(e)}. Retrying in {sleep_time}s...")
-                    time.sleep(sleep_time)
+            return data
 
-        raise LLMProviderError(f"Failed to generate structured response after {self.max_retries} attempts: {str(last_error)}")
+        except Exception as e:
+            err_str = str(e).lower()
+            if ('not found' in err_str or '404' in err_str) and self.model_name != 'gemini-2.5-flash':
+                logger.warning(f"Gemini model '{self.model_name}' not found. Retrying once with 'gemini-2.5-flash'.")
+                self.model_name = 'gemini-2.5-flash'
+                return self.generate_structured(prompt, system_instruction, schema, temperature)
+            elif 'quota' in err_str or 'rate' in err_str or '429' in err_str or 'exhausted' in err_str:
+                logger.error(f"Gemini API rate limit or free tier quota reached: {str(e)}")
+                raise LLMRateLimitError(f"Gemini API rate limit or free tier quota limit reached: {str(e)}")
+            elif 'auth' in err_str or 'api_key' in err_str or 'permission' in err_str:
+                raise LLMAuthenticationError(f"Gemini API authentication failed: {str(e)}")
+            else:
+                logger.error(f"Gemini structured generation failed: {str(e)}")
+                raise LLMProviderError(str(e))
 
     def generate_text(
         self,
@@ -170,26 +217,19 @@ class GeminiProvider(BaseLLMProvider):
             generation_config={"temperature": temperature}
         )
 
-        for attempt in range(1, self.max_retries + 1):
-            try:
-                response = model.generate_content(prompt)
-                return response.text.strip()
-            except Exception as e:
-                err_str = str(e).lower()
-                if ('not found' in err_str or '404' in err_str) and self.model_name != 'gemini-2.5-flash':
-                    self.model_name = 'gemini-2.5-flash'
-                    model = genai.GenerativeModel(
-                        model_name=self.model_name,
-                        system_instruction=system_instruction or None,
-                        generation_config={"temperature": temperature}
-                    )
-                    continue
-                elif 'quota' in err_str or 'rate' in err_str or '429' in err_str or 'exhausted' in err_str:
-                    logger.error(f"Gemini API rate limit or free tier quota limit reached: {str(e)}")
-                    raise LLMRateLimitError(f"Gemini API rate limit or free tier quota limit reached: {str(e)}")
-                time.sleep(attempt * 2)
-
-        return ""
+        try:
+            response = model.generate_content(prompt)
+            return response.text.strip() if response and response.text else ""
+        except Exception as e:
+            err_str = str(e).lower()
+            if ('not found' in err_str or '404' in err_str) and self.model_name != 'gemini-2.5-flash':
+                self.model_name = 'gemini-2.5-flash'
+                return self.generate_text(prompt, system_instruction, temperature)
+            elif 'quota' in err_str or 'rate' in err_str or '429' in err_str or 'exhausted' in err_str:
+                logger.error(f"Gemini API rate limit or free tier quota reached: {str(e)}")
+                raise LLMRateLimitError(f"Gemini API rate limit or free tier quota limit reached: {str(e)}")
+            logger.error(f"Gemini text generation failed: {str(e)}")
+            raise LLMProviderError(str(e))
 
     def _generate_fallback_mock(self, prompt: str, schema: Optional[Type[BaseModel]]) -> Dict[str, Any]:
         """

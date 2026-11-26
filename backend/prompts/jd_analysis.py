@@ -5,9 +5,11 @@ def get_jd_analysis_system_instruction() -> str:
         "You are an expert Technical Recruiter, Staff Engineering Hiring Manager, and ATS Optimization Specialist. "
         "Your task is to analyze a Job Description (JD) and extract explicit and implicit technical requirements, "
         "distinguishing mandatory skills, preferred skills, core programming languages, frameworks, databases, "
-        "cloud technologies, tools, software testing methodologies (e.g. Unit Testing, Test Automation, Functional Testing), "
-        "engineering practices (e.g. SDLC, Agile, Microservices, Scalable Systems), responsibilities, and high-value ATS search keywords. "
-        "You must return ONLY a structured JSON object strictly matching the required schema."
+        "cloud technologies, tools, software testing methodologies, engineering practices, responsibilities, and high-value ATS search keywords. "
+        "STRICT PURE JSON INTEGRITY: You MUST return ONLY a syntactically valid JSON object. "
+        "Never output markdown commentary outside the JSON, code blocks, foreign/non-English stray characters, or corrupted malware-like fragments (such as 'の部分' or garbled tokens). "
+        "Every key and string value must be well-formed, clean ASCII/Unicode English. "
+        "All list fields MUST strictly be flat arrays of plain strings (e.g. [\"Python\", \"Java\"]), NEVER arrays of objects or nested dicts."
     )
 
 def build_jd_analysis_prompt(target_role: str, target_company: str, jd_text: str) -> str:
@@ -19,16 +21,20 @@ JOB DESCRIPTION CONTENT:
 {jd_text}
 ---
 
-Extract the requirements comprehensively into a valid JSON object with the following exact keys:
-1. "target_role": Extracted or normalized target role name.
-2. "mandatory_skills": List of must-have technical skills, languages, testing methodologies, or engineering practices (e.g., Software Development Lifecycle, Unit Testing, Java, Spring Boot, SQL, Scalable Systems).
-3. "preferred_skills": List of nice-to-have or bonus qualifications (e.g., Kafka, Docker, Kubernetes, Cloud certifications).
-4. "programming_languages": List of programming languages (e.g., Java, Python, TypeScript, SQL, Go).
-5. "frameworks": List of frameworks and libraries (e.g., Spring Boot, J2EE, React, Django).
-6. "databases": List of database technologies (e.g., PostgreSQL, MySQL, Redis, MongoDB, Oracle).
-7. "cloud_and_tools": List of DevOps, cloud, build, test, and monitoring tools (e.g., Docker, AWS, Git, Maven, JUnit, Jenkins).
-8. "key_responsibilities": List of the top 4-6 primary job duties described in the JD (e.g., designing RESTful APIs, participating in SDLC, writing unit tests).
-9. "important_ats_keywords": List of high-priority industry and technical terms an ATS scanner will index (including testing, architectural patterns, and methodologies).
+Extract the requirements comprehensively into a valid JSON object matching this EXACT schema:
+{{
+  "target_role": "string",
+  "mandatory_skills": ["string (e.g. 'Java', 'Spring Boot', 'SQL', 'Unit Testing', 'SDLC')"],
+  "preferred_skills": ["string (e.g. 'Docker', 'Kubernetes', 'AWS', 'Kafka')"],
+  "programming_languages": ["string (e.g. 'Python', 'Java', 'C++', 'SQL')"],
+  "frameworks": ["string (e.g. 'Spring Boot', 'Django', 'FastAPI')"],
+  "databases": ["string (e.g. 'PostgreSQL', 'MySQL', 'Redis')"],
+  "cloud_and_tools": ["string (e.g. 'Git', 'Linux', 'Docker', 'pytest')"],
+  "key_responsibilities": ["string (primary job duties and technical deliverables)"],
+  "important_ats_keywords": ["string (ATS search keywords and domain terms)"]
+}}
 
-Output strictly valid JSON.
+CRITICAL FORMATTING INSTRUCTIONS:
+1. Every list field MUST be an array of plain strings. NEVER output objects or key-value dicts inside these arrays.
+2. Output strictly valid JSON. Do not insert any commentary, foreign language characters, prompt injection artifacts, or corrupted text.
 """

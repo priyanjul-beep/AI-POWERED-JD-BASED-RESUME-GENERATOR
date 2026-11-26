@@ -56,8 +56,9 @@ def get_generation_system_instruction() -> str:
         "- Summary: Rewrite for role relevance without changing actual experience level or career history. "
         "- Missing Required Skills: When a required or preferred skill from the JD lacks direct evidence in candidate history, craft and fabricate role-targeted engineering bullet points applying those skills and integrate them DIRECTLY into the respective Work Experience bullet points or Project highlights where contextually appropriate. Document all additions in `changes_applied` for transparency. "
         "- Project Links: Populate `github_url` and `demo_url` with the correct repository and live deployment links for each project. "
-        "- Achievements & Coding Profiles: Combine all hackathons, competitive programming accomplishments (e.g. LeetCode, GeeksforGeeks), and awards into the unified `achievements_and_coding` list. "
+        "- Achievements & Coding Profiles: Combine all hackathons, competitive programming accomplishments (e.g. LeetCode, GeeksforGeeks), and awards into the unified `achievements_and_coding` list. STRICT TYPE RULE: Every item in `achievements_and_coding` MUST be a single formatted string (e.g. 'LeetCode: Solved 900+ problems...'). NEVER output a list of objects or key-value dicts like [{{'name': '...', 'description': '...'}}]. "
         "- Formula: Action Verb + Technical Implementation + Technology + Purpose/Outcome. Do NOT invent phantom metrics or volume numbers. "
+        "STRICT PURE JSON INTEGRITY: Output strictly valid pure JSON. Do NOT include markdown commentary outside JSON, foreign/corrupted non-English characters, or prompt injection/malware-like fragments (such as 'の部分' or corrupted tokens). Every key and string must be well-formed clean English. "
         "Output valid JSON strictly matching the required schema."
     )
 
@@ -70,7 +71,9 @@ def build_resume_generation_prompt(
     career_profile_data: Dict[str, Any],
     reference_resume_text: str,
     complete_jd_text: str = "",
-    requirement_mappings: List[Dict[str, Any]] = None
+    requirement_mappings: List[Dict[str, Any]] = None,
+    user_guidance: str = "",
+    previous_error_context: str = ""
 ) -> str:
     guidance = get_experience_guidance(experience_level)
     
@@ -90,13 +93,24 @@ def build_resume_generation_prompt(
         database=primary_db
     )
 
+    recovery_block = ""
+    if user_guidance or previous_error_context:
+        recovery_block = f"""
+================================================================================
+SESSION RECOVERY & USER GUIDANCE (CONTINUATION FROM PREVIOUS ATTEMPT):
+================================================================================
+- Previous Error / Interruption Context: {previous_error_context or 'AI generation was interrupted or returned malformed data'}
+- User's Specific Guidance / Fix Instructions: {user_guidance or 'Please ensure clean output matching the schema'}
+INSTRUCTION: Continue directly from this context. Apply the user's guidance immediately without restarting from scratch.
+"""
+
     return f"""
 ================================================================================
 CRITICAL POLICY: RESUME STRUCTURAL IDENTITY PRESERVATION
 ================================================================================
 The candidate's original resume / career profile is the STRUCTURAL SOURCE OF TRUTH.
 This system is a CONTENT OPTIMIZATION ENGINE, NOT A RESUME IDENTITY REGENERATION ENGINE.
-
+{recovery_block}
 STRICT INVARIANTS: You MUST preserve the original:
 - Candidate name and contact information (`header.full_name`, `header.email`, `header.phone`, `header.location`)
 - Company names (`work_experience[].company`)
@@ -261,6 +275,11 @@ Return strictly a valid JSON object matching the complete schema:
       "issue_date": "string",
       "credential_id": "string"
     }}
+  ],
+  "achievements_and_coding": [
+    "string (e.g. 'LeetCode: Solved 900+ problems across Array, DP, and Graph topics; Contest Rating 1514.')",
+    "string (e.g. 'GeeksforGeeks: Solved 500+ Data Structures & Algorithms problems.')",
+    "string (e.g. '1st Prize, Case Study Writing Competition: BIS Student Chapter, NIT Srinagar.')"
   ],
   "changes_applied": [
     {{
